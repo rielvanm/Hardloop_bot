@@ -1,0 +1,10 @@
+services:
+  hardloopbot:
+    build: .
+    container_name: hardloopbot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Europe/Amsterdam
+    # 'host' zodat de bot PostgreSQL op de Pi zelf kan bereiken (localhost:5432)
+    network_mode: host
