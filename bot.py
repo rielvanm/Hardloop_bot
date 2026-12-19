@@ -41,7 +41,8 @@ async def post_init(app: Application) -> None:
         BotCommand("loop", "training vastleggen"),
         BotCommand("ochtend", "pijnscore ochtend erna (0-10)"),
         BotCommand("volgende", "advies en volgende stap kiezen"),
-        BotCommand("stap", "zelf je volgende stap kiezen"),
+        BotCommand("stap", "zelf kiezen: /stap interval 3"),
+        BotCommand("schema", "beide opbouwschema's"),
         BotCommand("vorige", "laatste trainingen"),
         BotCommand("loophulp", "uitleg en voorbeelden"),
     ])
