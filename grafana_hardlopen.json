@@ -164,7 +164,7 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "table",
-          "rawSql": "SELECT schema_stap AS waarde FROM hardloop_sessies WHERE soort='opbouw' AND schema_stap IS NOT NULL ORDER BY datum DESC, id DESC LIMIT 1"
+          "rawSql": "SELECT\n  (SELECT schema_stap FROM hardloop_sessies WHERE soort='duur' AND schema_stap IS NOT NULL ORDER BY datum DESC, id DESC LIMIT 1) AS \"Duurloop\",\n  (SELECT schema_stap FROM hardloop_sessies WHERE soort='interval' AND schema_stap IS NOT NULL ORDER BY datum DESC, id DESC LIMIT 1) AS \"Interval\""
         }
       ],
       "fieldConfig": {
@@ -181,7 +181,8 @@
               }
             ]
           },
-          "decimals": 0
+          "decimals": 0,
+          "noValue": "–"
         },
         "overrides": []
       },
@@ -195,7 +196,7 @@
         },
         "colorMode": "value",
         "graphMode": "none",
-        "textMode": "value"
+        "textMode": "value_and_name"
       }
     },
     {
@@ -400,7 +401,7 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Hartslag per training",
+      "title": "Hartslag per training (zones)",
       "gridPos": {
         "x": 0,
         "y": 12,
@@ -441,10 +442,37 @@
               "group": "A"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "line+area"
             }
           },
-          "unit": "bpm"
+          "unit": "bpm",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 126
+              },
+              {
+                "color": "yellow",
+                "value": 138
+              },
+              {
+                "color": "orange",
+                "value": 149
+              },
+              {
+                "color": "red",
+                "value": 161
+              }
+            ]
+          },
+          "min": 90,
+          "max": 175
         },
         "overrides": [
           {
@@ -643,11 +671,11 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "Loopbandsnelheid (opbouw)",
+      "title": "Intervalsnelheid (loopband)",
       "gridPos": {
         "x": 0,
         "y": 30,
-        "w": 24,
+        "w": 12,
         "h": 7
       },
       "datasource": {
@@ -664,7 +692,7 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "time_series",
-          "rawSql": "SELECT (datum::timestamp + time '12:00') AS time,\n  snelheid_kmh AS \"Lopen\", wandel_kmh AS \"Wandelen\"\nFROM hardloop_sessies\nWHERE locatie = 'band' AND snelheid_kmh IS NOT NULL AND $__timeFilter(datum)\nORDER BY 1"
+          "rawSql": "SELECT (datum::timestamp + time '12:00') AS time,\n  snelheid_kmh AS \"Lopen\", wandel_kmh AS \"Wandelen\"\nFROM hardloop_sessies\nWHERE soort = 'interval' AND snelheid_kmh IS NOT NULL AND $__timeFilter(datum)\nORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -675,6 +703,62 @@
           "unit": "velocitykmh",
           "custom": {
             "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 7,
+            "spanNulls": true,
+            "fillOpacity": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Schema-stap per training",
+      "gridPos": {
+        "x": 12,
+        "y": 30,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_POSTGRES}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_POSTGRES}"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "time_series",
+          "rawSql": "SELECT (datum::timestamp + time '12:00') AS time, CASE soort WHEN 'duur' THEN 'Duurloop' ELSE 'Interval' END AS metric,\n  schema_stap AS value\nFROM hardloop_sessies\nWHERE soort IN ('duur','interval') AND schema_stap IS NOT NULL AND $__timeFilter(datum)\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
             "lineWidth": 2,
             "showPoints": "always",
             "pointSize": 7,

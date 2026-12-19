@@ -48,30 +48,61 @@ Vanaf nu reageert de bot alleen op jou, en vraagt hij elke ochtend om 8:30 naar 
 ### 7. Grafana-dashboard
 Ga in Grafana naar **Dashboards → New → Import**, upload `grafana_hardlopen.json` en kies je PostgreSQL-datasource.
 
+## Twee trajecten
+
+| Traject | Waar | Opbouw |
+|---|---|---|
+| ⚡ **Interval** | loopband | 4x 2 min op 9 km/u, met 0,5 km/u per stap naar 12,5 km/u (je niveau van voor de blessure); daarna 5x en 6x 2 min, en 4x en 5x 3 min |
+| 🏃 **Duurloop** | buiten | van 2x(2w+2l) naar 30 min aan één stuk |
+
+Elk traject heeft een eigen advies en eigen knoppen. Met `/schema` zie je beide schema's.
+
 ## Gebruik
 
 ```
-/loop band 2x(2w+2l) 6/9kmh hr=128/141 pijn=1
-/loop band 12min 9.5kmh hr=135/148 pijn=0
-/loop duur buiten 35min 6.1km hr=142/151 zone=2 pijn=1
-/loop interval 6x(3l+1.5w) hr=152/171 pijn=2 laatste blok zwaar
+/loop interval 4x(2l+2w) 6/9.5kmh hr=110/124 pijn=0
+/loop duur 3x(2w+2l) hr=120/135 pijn=1
+/loop duur 20min 3.1km hr=142/151 zone=2 pijn=1
 /ochtend 0
 /volgende
+/stap interval 3
+/schema
 /vorige 5
 ```
 
-- `w` staat voor wandelen of rust, `l` voor lopen. Tijden zijn in minuten, dus 90 seconden is `1.5`.
-- `9kmh` is je loopsnelheid, `6/9kmh` is wandelen/lopen. De afstand wordt dan uitgerekend.
-- Met `hr=gem/max` geef je je hartslag op, met `zone=2` je zone en met `pijn=0-10` je pijnscore.
+- `interval` of `band` is een intervaltraining, standaard op de loopband. `duur` of `buiten` is een duurloop, standaard buiten.
+- `l` staat voor lopen, `w` voor wandelen of rust. Tijden zijn in minuten, dus 90 seconden is `1.5`.
+- `9kmh` is je loopsnelheid, `6/9kmh` (of `6/9km`) is wandelen/lopen. De afstand wordt dan uitgerekend.
+- Met `hr=gem/max` geef je je hartslag op en met `pijn=0-10` je pijnscore. Bij interval is vooral je max belangrijk.
 - Met `gisteren` of `4-12` leg je een training van een andere dag vast.
 - Alle tekst die de bot niet herkent, wordt opgeslagen als notitie.
+
+## Hartslagzones
+
+| Zone | Hartslag |
+|---|---|
+| 🔵 1 | ≤ 125 |
+| 🟢 2 | 126–137 |
+| 🟡 3 | 138–148 |
+| 🟠 4 | 149–160 |
+| 🔴 5 | ≥ 161 |
+
+- **Duurloop:** je gemiddelde hoort in zone 2 te liggen, en je max mag er ook niet bovenuit (≤ 137).
+- **Interval:** je max hoort in zone 3 te liggen, hooguit de onderkant van zone 4 (≤ 152). Het gemiddelde zegt hier weinig, omdat de wandelstukken erin meetellen.
+
+Na elke `/loop` krijg je een hartslagcheck. Kwam je bij interval boven de 152, dan adviseert de bot de stap te herhalen in plaats van sneller te gaan. Zo'n training telt dan ook niet mee als goede training. Bij de duurloop krijg je alleen het advies om rustiger te lopen; de tijd mag gewoon omhoog. De zone wordt automatisch berekend: bij duur uit je gemiddelde, bij interval uit je max. De grenzen staan bovenin `hardlopen.py` (`ZONES` en `HR_DOEL`).
+
+## Advies en zelf kiezen
+Na `/ochtend` en bij `/volgende` geeft de bot per traject een advies met knoppen: **⬅️ stap terug**, **🔁 herhalen**, **➡️ verder** of **📋 andere stap**. Het advies heeft een ✅, maar jij beslist. Je keuze geldt voor je volgende training in dat traject. Daarna mag je bij `/loop` het patroon weglaten, en bij interval ook de snelheid (`/loop interval hr=115 pijn=0`).
+
+Doe je iets dat niet precies in het schema staat, dan telt het als de stap die er het dichtst bij ligt. Bij interval weegt 0,5 km/u verschil even zwaar als 2 min meer of minder werktijd. Het advies rekent verder vanaf wat je echt deed.
 
 ## Advies (pijnmonitoring)
 - Je gaat pas een stap verder na **2 trainingen** waarbij de pijn tijdens het lopen en de ochtend erna **≤ 3** was.
 - Bij een pijnscore van 4 of 5 herhaal je de stap.
 - Bij een pijnscore boven 5 ga je een stap terug.
 
-Het schema en deze grenzen staan bovenin `hardlopen.py`.
+Beide schema's en deze grenzen staan bovenin `hardlopen.py`.
 
 ## Bijwerken
 ```bash

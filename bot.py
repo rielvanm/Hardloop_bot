@@ -40,7 +40,9 @@ async def post_init(app: Application) -> None:
     await app.bot.set_my_commands([
         BotCommand("loop", "training vastleggen"),
         BotCommand("ochtend", "pijnscore ochtend erna (0-10)"),
-        BotCommand("volgende", "advies volgende training"),
+        BotCommand("volgende", "advies en volgende stap kiezen"),
+        BotCommand("stap", "zelf kiezen: /stap interval 3"),
+        BotCommand("schema", "beide opbouwschema's"),
         BotCommand("vorige", "laatste trainingen"),
         BotCommand("loophulp", "uitleg en voorbeelden"),
     ])
@@ -52,6 +54,7 @@ def main() -> None:
         raise SystemExit("TELEGRAM_TOKEN ontbreekt in .env")
 
     hardlopen.db_schema(str(SCHEMA))
+    hardlopen.db_migreer()
     log.info("Database OK")
 
     app = Application.builder().token(token).post_init(post_init).build()
