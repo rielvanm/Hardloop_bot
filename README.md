@@ -73,9 +73,24 @@ Elk traject heeft een eigen advies en eigen knoppen. Met `/schema` zie je beide 
 - `interval` of `band` is een intervaltraining, standaard op de loopband. `duur` of `buiten` is een duurloop, standaard buiten.
 - `l` staat voor lopen, `w` voor wandelen of rust. Tijden zijn in minuten, dus 90 seconden is `1.5`.
 - `9kmh` is je loopsnelheid, `6/9kmh` (of `6/9km`) is wandelen/lopen. De afstand wordt dan uitgerekend.
-- Met `hr=gem/max` geef je je hartslag op, met `zone=2` je zone en met `pijn=0-10` je pijnscore.
+- Met `hr=gem/max` geef je je hartslag op en met `pijn=0-10` je pijnscore. Bij interval is vooral je max belangrijk.
 - Met `gisteren` of `4-12` leg je een training van een andere dag vast.
 - Alle tekst die de bot niet herkent, wordt opgeslagen als notitie.
+
+## Hartslagzones
+
+| Zone | Hartslag |
+|---|---|
+| 🔵 1 | ≤ 125 |
+| 🟢 2 | 126–137 |
+| 🟡 3 | 138–148 |
+| 🟠 4 | 149–160 |
+| 🔴 5 | ≥ 161 |
+
+- **Duurloop:** je gemiddelde hoort in zone 2 te liggen, en je max mag er ook niet bovenuit (≤ 137).
+- **Interval:** je max hoort in zone 3 te liggen, hooguit de onderkant van zone 4 (≤ 152). Het gemiddelde zegt hier weinig, omdat de wandelstukken erin meetellen.
+
+Na elke `/loop` krijg je een hartslagcheck. Kwam je bij interval boven de 152, dan adviseert de bot de stap te herhalen in plaats van sneller te gaan. Zo'n training telt dan ook niet mee als goede training. Bij de duurloop krijg je alleen het advies om rustiger te lopen; de tijd mag gewoon omhoog. De zone wordt automatisch berekend: bij duur uit je gemiddelde, bij interval uit je max. De grenzen staan bovenin `hardlopen.py` (`ZONES` en `HR_DOEL`).
 
 ## Advies en zelf kiezen
 Na `/ochtend` en bij `/volgende` geeft de bot per traject een advies met knoppen: **⬅️ stap terug**, **🔁 herhalen**, **➡️ verder** of **📋 andere stap**. Het advies heeft een ✅, maar jij beslist. Je keuze geldt voor je volgende training in dat traject. Daarna mag je bij `/loop` het patroon weglaten, en bij interval ook de snelheid (`/loop interval hr=115 pijn=0`).

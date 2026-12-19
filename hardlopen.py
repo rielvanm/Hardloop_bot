@@ -23,7 +23,7 @@ Voorbeelden
 Omgevingsvariabelen
   HARDLOPEN_DB       PostgreSQL-verbinding
   HARDLOPEN_CHAT_ID  (optioneel) jouw chat-id; de bot reageert dan alleen op jou
-  HARDLOPEN_ZONES    (optioneel) bovengrenzen zone 1-4, bv. 125,140,155,170
+  HARDLOPEN_ZONES    (optioneel) bovengrenzen zone 1-4; standaard 125,137,148,160
 """
 
 from __future__ import annotations
@@ -76,6 +76,14 @@ INTERVAL_SCHEMA: list[tuple[int, float, float]] = [
 TRAJECTEN = ("duur", "interval")
 TRAJECT_NAAM = {"duur": "🏃 Duurloop (buiten)", "interval": "⚡ Interval (loopband)"}
 STANDAARD_LOCATIE = {"duur": "buiten", "interval": "band"}
+
+# Hartslagzones: bovengrenzen zone 1-4 (zone 1 ≤125, zone 2 126-137, zone 3 138-148,
+# zone 4 149-160, zone 5 ≥161). Overschrijven kan met HARDLOPEN_ZONES=125,137,148,160.
+ZONES = [125, 137, 148, 160]
+# Doel per traject (bpm):
+#   duur:     gemiddeld in zone 2 en de max er ook niet bovenuit
+#   interval: max in zone 3, hooguit de onderkant van zone 4
+HR_DOEL = {"duur": (126, 137), "interval": (138, 152)}
 
 PIJN_OK = 3           # t/m deze score mag je door
 PIJN_TERUG = 5        # boven deze score een stap terug
@@ -277,8 +285,11 @@ def parse_invoer(tekst: str, vandaag: Optional[date] = None,
         raise InvoerFout("Wandelsnelheid opgegeven, maar er wordt niet gewandeld in dit patroon.")
 
     bereken_afstand(s)
-    if s.hr_zone is None and s.hr_gem and zones:
-        s.hr_zone = bereken_zone(s.hr_gem, zones)
+    # Zone: bij duur uit je gemiddelde, bij interval uit je max
+    # (het gemiddelde van een interval bevat ook de wandelstukken)
+    hr_voor_zone = s.hr_max if s.soort == "interval" and s.hr_max else s.hr_gem
+    if s.hr_zone is None and hr_voor_zone and zones:
+        s.hr_zone = bereken_zone(hr_voor_zone, zones)
     s.schema_stap, _ = benader_stap(s.soort, s.herhalingen, s.wandel_sec, s.loop_sec,
                                     s.snelheid_kmh)
     s.notitie = " ".join(rest) or None
@@ -300,6 +311,37 @@ def bereken_zone(hr: int, grenzen: list[int]) -> int:
         if hr <= g:
             return i
     return min(len(grenzen) + 1, 5)
+
+
+def hartslag_check(soort: str, hr_gem: Optional[int], hr_max: Optional[int]
+                   ) -> Optional[tuple[str, str]]:
+    """Vergelijkt je hartslag met het doel van het traject.
+    Geeft (status, tekst) met status 'hoog', 'goed' of 'laag', of None zonder hartslag."""
+    if not hr_gem and not hr_max:
+        return None
+    onder, boven = HR_DOEL[soort]
+    if soort == "duur":
+        piek = hr_max or hr_gem
+        if piek > boven:
+            wat = f"max {hr_max}" if hr_max else f"gem. {hr_gem}"
+            return "hoog", (f"❤️ {wat}: boven zone 2 (≤{boven}). Je liep te snel; "
+                            f"loop de volgende keer rustiger.")
+        if hr_gem and hr_gem < onder:
+            return "laag", (f"❤️ gem. {hr_gem}: onder zone 2 ({onder}-{boven}). Je mag iets "
+                            f"sneller, als de knie het toelaat.")
+        return "goed", f"❤️ In zone 2 ({onder}-{boven}). ✅"
+    # interval: de max zegt het meest (het gemiddelde bevat ook de wandelstukken)
+    if not hr_max:
+        return "goed" if hr_gem <= boven else "hoog", (
+            f"❤️ gem. {hr_gem}. Geef bij interval ook je max op (hr=gem/max); "
+            f"die moet in zone 3 blijven, hooguit {boven}.")
+    if hr_max > boven:
+        return "hoog", (f"❤️ max {hr_max}: boven de onderkant van zone 4 (≤{boven}). "
+                        f"De snelheid is te hoog; ga voorlopig niet sneller.")
+    if hr_max >= onder:
+        return "goed", f"❤️ max {hr_max}: zone 3 / onderkant zone 4 ({onder}-{boven}). ✅"
+    return "laag", (f"❤️ max {hr_max}: onder zone 3 ({onder}-{boven}). Er is ruimte; de "
+                    f"snelheid mag omhoog als de knie het toelaat.")
 
 
 def benader_stap(soort: str, n: int, wandel_sec: int, loop_sec: int,
@@ -368,6 +410,9 @@ def advies(soort: str, rijen: list[dict]) -> Advies:
                        f"met /ochtend <0-10>. Tot die tijd: herhaal stap {stap} "
                        f"({schema_tekst(soort, stap)}).")
 
+    hr = hartslag_check(soort, laatste.get("hr_gem"), laatste.get("hr_max"))
+    hr_hoog = bool(hr and hr[0] == "hoog")
+
     slechtste = max(tijdens or 0, ochtend)
     if slechtste > PIJN_TERUG:
         nieuw = max(1, stap - 1)
@@ -377,6 +422,11 @@ def advies(soort: str, rijen: list[dict]) -> Advies:
         return A(stap, f"Pijn {slechtste}/10. Advies: herhaal stap {stap} "
                        f"({schema_tekst(soort, stap)}) tot het ≤{PIJN_OK} blijft.")
 
+    if soort == "interval" and hr_hoog:
+        return A(stap, f"Pijn is goed, maar je hartslag kwam te hoog (max boven "
+                       f"{HR_DOEL['interval'][1]}). Advies: herhaal stap {stap} "
+                       f"({schema_tekst(soort, stap)}) en ga pas sneller als je max lager blijft.")
+
     goed = 0
     for r in reversed(met_stap):
         if r["schema_stap"] != stap:
@@ -384,12 +434,17 @@ def advies(soort: str, rijen: list[dict]) -> Advies:
         t, o = r.get("pijn_tijdens"), r.get("pijn_ochtend")
         if o is None or max(t or 0, o) > PIJN_OK:
             break
+        h = hartslag_check(soort, r.get("hr_gem"), r.get("hr_max"))
+        if soort == "interval" and h and h[0] == "hoog":
+            break
         goed += 1
+
+    noot = " Let op: vorige keer zat je boven zone 2, dus loop rustiger." if hr_hoog else ""
 
     if goed < OK_SESSIES_NODIG:
         nog = OK_SESSIES_NODIG - goed
         return A(stap, f"Goed gegaan. Advies: stap {stap} ({schema_tekst(soort, stap)}) "
-                       f"nog {nog}x voor je verder gaat.")
+                       f"nog {nog}x voor je verder gaat.{noot}")
     if stap >= aantal_stappen(soort):
         if soort == "duur":
             return A(None, "Duurloopschema afgerond! Bouw de duurloop nu verder op met "
@@ -397,7 +452,7 @@ def advies(soort: str, rijen: list[dict]) -> Advies:
         return A(None, "Intervalschema afgerond: je zit boven je niveau van voor de blessure. "
                        "Varieer nu met snelheid of langere blokken, één ding tegelijk.")
     return A(stap + 1, f"Goed gegaan. Advies: door naar stap {stap + 1} "
-                       f"({schema_tekst(soort, stap + 1)}).")
+                       f"({schema_tekst(soort, stap + 1)}).{noot}")
 
 
 # --------------------------------------------------------------------------
@@ -447,8 +502,8 @@ def db_laatste(n: int = 3) -> list[dict]:
 
 def db_traject(soort: str) -> list[dict]:
     with _cursor() as cur:
-        cur.execute("SELECT schema_stap, pijn_tijdens, pijn_ochtend FROM hardloop_sessies "
-                    "WHERE soort = %s ORDER BY datum, id", (soort,))
+        cur.execute("SELECT schema_stap, pijn_tijdens, pijn_ochtend, hr_gem, hr_max "
+                    "FROM hardloop_sessies WHERE soort = %s ORDER BY datum, id", (soort,))
         return cur.fetchall()
 
 
@@ -581,7 +636,8 @@ HULP = (
     "• traject: `interval` (of `band`) en `duur` (of `buiten`)\n"
     "• `l` = lopen, `w` = wandelen/rust (minuten, 1.5 mag)\n"
     "• `9kmh` = loopsnelheid, `6/9kmh` (of `6/9km`) = wandelen/lopen\n"
-    "• `hr=gem/max`, `zone=2`, `pijn=0-10`\n"
+    "• `hr=gem/max`, `pijn=0-10` (zone wordt berekend)\n"
+    "• doel: duurloop zone 2 (ook je max), interval max zone 3 (≤152)\n"
     "• `gisteren` of `4-12` voor een andere datum\n"
     "• overige tekst wordt een notitie\n\n"
     "`/ochtend 1` pijn de ochtend erna\n"
@@ -597,9 +653,9 @@ HULP = (
 # --------------------------------------------------------------------------
 # Telegram-handlers
 # --------------------------------------------------------------------------
-def _zones() -> Optional[list[int]]:
-    z = os.environ.get("HARDLOPEN_ZONES")
-    return [int(x) for x in z.split(",")] if z else None
+def _zones() -> list[int]:
+    z = os.environ.get("HARDLOPEN_ZONES", "").strip()
+    return [int(x) for x in z.split(",")] if z else ZONES
 
 
 async def cmd_loop(update, context):
@@ -644,6 +700,12 @@ async def cmd_loop(update, context):
     if not exact:
         antwoord += (f"\n\nStaat niet precies in het {SOORT_NAAM[s.soort].lower()}schema; "
                      f"telt als stap {s.schema_stap} ({schema_tekst(s.soort, s.schema_stap)}).")
+    hr = hartslag_check(s.soort, s.hr_gem, s.hr_max)
+    if hr:
+        antwoord += f"\n\n{hr[1]}"
+    else:
+        doel = "max in zone 3" if s.soort == "interval" else "in zone 2"
+        antwoord += f"\n\nTip: geef je hartslag op (hr=gem/max), dan check ik of je {doel} bleef."
     if s.pijn_tijdens is None:
         antwoord += "\n\nLet op: geen pijnscore opgegeven."
     antwoord += "\n\nStuur morgenochtend je pijnscore met /ochtend <0-10>."
@@ -744,7 +806,10 @@ async def cmd_volgende(update, context):
 
 async def cmd_schema(update, context):
     soort = _traject_uit(context.args)
-    delen = [f"*{TRAJECT_NAAM[sr]}*\n{schema_overzicht(sr)}" for sr in ([soort] if soort else TRAJECTEN)]
+    doel = {"duur": f"Hartslag: zone 2 ({HR_DOEL['duur'][0]}-{HR_DOEL['duur'][1]}), ook je max",
+            "interval": f"Hartslag: max in zone 3, hooguit {HR_DOEL['interval'][1]}"}
+    delen = [f"*{TRAJECT_NAAM[sr]}*\n{doel[sr]}\n{schema_overzicht(sr)}"
+             for sr in ([soort] if soort else TRAJECTEN)]
     await update.message.reply_text("\n\n".join(delen), parse_mode="Markdown")
 
 

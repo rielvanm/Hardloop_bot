@@ -111,3 +111,60 @@ def test_beschrijf():
     assert "Duurloop (buiten)" in t and "♥ 142/151" in t and "zone 2" in t
     t = beschrijf(parse_invoer("band 4x(2l+2w) 6/9kmh", D))
     assert "Interval (band)" in t and "wandelen 6 / lopen 9 km/u" in t
+
+
+# ---------- hartslag ----------
+def test_zones_maarten():
+    from hardlopen import ZONES
+    assert [bereken_zone(h, ZONES) for h in (124, 125, 126, 137, 138, 148, 149, 160, 161)] == \
+        [1, 1, 2, 2, 3, 3, 4, 4, 5]
+
+
+def test_hartslag_check_duur():
+    from hardlopen import hartslag_check as hc
+    assert hc("duur", None, None) is None
+    assert hc("duur", 132, 136)[0] == "goed"
+    assert hc("duur", 132, 141)[0] == "hoog"       # gem goed, maar max erboven
+    assert hc("duur", 140, None)[0] == "hoog"
+    assert hc("duur", 118, 124)[0] == "laag"
+
+
+def test_hartslag_check_interval():
+    from hardlopen import hartslag_check as hc
+    assert hc("interval", 104, None)[0] == "goed" and "max" in hc("interval", 104, None)[1]
+    assert hc("interval", 120, 136)[0] == "laag"
+    assert hc("interval", 125, 145)[0] == "goed"
+    assert hc("interval", 128, 152)[0] == "goed"
+    assert hc("interval", 130, 155)[0] == "hoog"
+
+
+def rh(stap, t, o, gem=None, mx=None):
+    return {"schema_stap": stap, "pijn_tijdens": t, "pijn_ochtend": o, "hr_gem": gem, "hr_max": mx}
+
+
+def test_advies_hartslag_interval():
+    # pijn prima, maar max te hoog -> niet sneller
+    a = advies("interval", [rh(3, 0, 0, 130, 145), rh(3, 0, 0, 135, 156)])
+    assert a.stap == 3 and "hartslag" in a.tekst
+    # te hoge training telt niet als goede training
+    assert advies("interval", [rh(3, 0, 0, 130, 156), rh(3, 0, 0, 128, 146)]).stap == 3
+    assert advies("interval", [rh(3, 0, 0, 130, 146), rh(3, 0, 0, 128, 146)]).stap == 4
+
+
+def test_advies_hartslag_duur():
+    a = advies("duur", [rh(3, 0, 0, 132, 136), rh(3, 0, 0, 134, 142)])
+    assert a.stap == 4 and "rustiger" in a.tekst      # tijd mag omhoog, wel rustiger lopen
+
+
+def test_zone_automatisch():
+    from hardlopen import _zones
+    os.environ.pop("HARDLOPEN_ZONES", None)
+    assert parse_invoer("duur 20min hr=131/136", D, zones=_zones()).hr_zone == 2
+    os.environ["HARDLOPEN_ZONES"] = ""
+    assert _zones() == [125, 137, 148, 160]
+
+
+def test_zone_interval_uit_max():
+    from hardlopen import ZONES
+    assert parse_invoer("interval 4x(2l+2w) hr=118/146", D, zones=ZONES).hr_zone == 3
+    assert parse_invoer("interval 4x(2l+2w) hr=118", D, zones=ZONES).hr_zone == 1

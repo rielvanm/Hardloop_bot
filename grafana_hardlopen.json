@@ -401,7 +401,7 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Hartslag per training",
+      "title": "Hartslag per training (zones)",
       "gridPos": {
         "x": 0,
         "y": 12,
@@ -442,10 +442,37 @@
               "group": "A"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "line+area"
             }
           },
-          "unit": "bpm"
+          "unit": "bpm",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 126
+              },
+              {
+                "color": "yellow",
+                "value": 138
+              },
+              {
+                "color": "orange",
+                "value": 149
+              },
+              {
+                "color": "red",
+                "value": 161
+              }
+            ]
+          },
+          "min": 90,
+          "max": 175
         },
         "overrides": [
           {
