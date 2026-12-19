@@ -57,14 +57,20 @@ Ga in Grafana naar **Dashboards → New → Import**, upload `grafana_hardlopen.
 /loop interval 6x(3l+1.5w) hr=152/171 pijn=2 laatste blok zwaar
 /ochtend 0
 /volgende
+/stap 4
 /vorige 5
 ```
 
 - `w` staat voor wandelen of rust, `l` voor lopen. Tijden zijn in minuten, dus 90 seconden is `1.5`.
-- `9kmh` is je loopsnelheid, `6/9kmh` is wandelen/lopen. De afstand wordt dan uitgerekend.
+- `9kmh` is je loopsnelheid, `6/9kmh` (of `6/9km`) is wandelen/lopen. De afstand wordt dan uitgerekend.
 - Met `hr=gem/max` geef je je hartslag op, met `zone=2` je zone en met `pijn=0-10` je pijnscore.
 - Met `gisteren` of `4-12` leg je een training van een andere dag vast.
 - Alle tekst die de bot niet herkent, wordt opgeslagen als notitie.
+
+## Advies en zelf kiezen
+Na `/ochtend` en bij `/volgende` geeft de bot een advies met knoppen: **⬅️ stap terug**, **🔁 herhalen**, **➡️ verder** of **📋 andere stap**. Het advies heeft een ✅, maar jij beslist. Je keuze geldt voor je volgende training, en dan mag je bij `/loop` het patroon weglaten (`/loop band 6/9kmh hr=120 pijn=0`). Met `/stap 4` kies je zonder knoppen.
+
+Doe je iets dat niet precies in het schema staat, bijvoorbeeld 4x(2w+2l)? Dan telt het als de stap met de dichtstbijzijnde looptijd, en het advies rekent vanaf daar verder. Sla je een stap over of ga je terug, dan past het advies zich dus vanzelf aan.
 
 ## Advies (pijnmonitoring)
 - Je gaat pas een stap verder na **2 trainingen** waarbij de pijn tijdens het lopen en de ochtend erna **≤ 3** was.

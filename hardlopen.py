@@ -5,7 +5,8 @@ Commando's
   /loop <invoer>   training vastleggen
   /ochtend <0-10>  pijnscore van de ochtend na de laatste training
   /vorige          laatste trainingen tonen
-  /volgende        advies voor de volgende opbouwtraining
+  /volgende        advies voor de volgende opbouwtraining, met keuzeknoppen
+  /stap <nr>       zelf je volgende stap kiezen (bv. /stap 3)
   /loophulp        uitleg en voorbeelden
 
 Voorbeelden
@@ -63,6 +64,17 @@ def schema_tekst(stap: int) -> str:
     return f"{n}x ({_fmt(w)} min wandelen + {_fmt(l)} min lopen)"
 
 
+def schema_patroon(stap: int) -> str:
+    """Patroon zoals je het bij /loop zou typen, bv. '3x(2w+2l)' of '10min'."""
+    n, w, l = SCHEMA[stap - 1]
+    return f"{_fmt(l)}min" if w == 0 else f"{n}x({_fmt(w)}w+{_fmt(l)}l)"
+
+
+def schema_loopmin(stap: int) -> float:
+    n, _, l = SCHEMA[stap - 1]
+    return n * l
+
+
 def _fmt(x: float) -> str:
     return str(int(x)) if float(x).is_integer() else str(x).replace(".", ",")
 
@@ -104,6 +116,7 @@ RE_MIN = re.compile(rf"^{_GETAL}\s*(?:m|min|minuten)$", re.I)
 RE_MMSS = re.compile(r"^(\d{1,3}):(\d{2})$")
 RE_KM = re.compile(rf"^{_GETAL}\s*km$", re.I)
 RE_KMH = re.compile(rf"^{_GETAL}(?:/{_GETAL})?(?:kmh|km/h|km/u|kmu)$", re.I)
+RE_KMH3 = re.compile(rf"^{_GETAL}/{_GETAL}km$", re.I)   # '6/9km' = snelheden
 RE_KMH2 = re.compile(rf"^(?:kmh|kmu|snelheid)={_GETAL}(?:/{_GETAL})?$", re.I)
 RE_HR = re.compile(r"^(?:hr|hs|hartslag)\s*[=:]\s*(\d{2,3})(?:\s*/\s*(\d{2,3}))?$", re.I)
 RE_ZONE = re.compile(r"^(?:zone\s*[=:]?\s*|z)([1-5])$", re.I)
@@ -175,7 +188,7 @@ def parse_invoer(tekst: str, vandaag: Optional[date] = None,
             duur_sec = round(_num(m[1]) * 60)
         elif m := RE_MMSS.match(tok):
             duur_sec = int(m[1]) * 60 + int(m[2])
-        elif m := (RE_KMH.match(tok) or RE_KMH2.match(tok)):
+        elif m := (RE_KMH.match(tok) or RE_KMH2.match(tok) or RE_KMH3.match(tok)):
             # '9kmh' = loopsnelheid, '6/9kmh' = wandel-/loopsnelheid
             if m[2]:
                 s.wandel_kmh, s.snelheid_kmh = _num(m[1]), _num(m[2])
@@ -234,7 +247,7 @@ def parse_invoer(tekst: str, vandaag: Optional[date] = None,
         s.hr_zone = bereken_zone(s.hr_gem, zones)
 
     if s.soort == "opbouw":
-        s.schema_stap = zoek_stap(s.herhalingen, s.wandel_sec, s.loop_sec)
+        s.schema_stap, _ = benader_stap(s.herhalingen, s.wandel_sec, s.loop_sec)
 
     s.notitie = " ".join(rest) or None
     return s
@@ -254,39 +267,61 @@ def zoek_stap(n: int, wandel_sec: int, loop_sec: int) -> Optional[int]:
     return None
 
 
+def benader_stap(n: int, wandel_sec: int, loop_sec: int) -> tuple[int, bool]:
+    """Stap uit het schema die het best past bij wat je deed.
+    Exacte match, anders de stap met de dichtstbijzijnde totale looptijd
+    (bij gelijke afstand: zelfde soort - wel/niet wandelen - en dan de lagere stap).
+    Geeft (stap, exact)."""
+    exact = zoek_stap(n, wandel_sec, loop_sec)
+    if exact:
+        return exact, True
+    loop_min = n * loop_sec / 60
+    doorlopend = wandel_sec == 0
+    beste = min(range(1, len(SCHEMA) + 1),
+                key=lambda i: (abs(schema_loopmin(i) - loop_min),
+                               (SCHEMA[i - 1][1] == 0) != doorlopend, i))
+    return beste, False
+
+
 # --------------------------------------------------------------------------
 # Advies voor de volgende opbouwtraining (pijnmonitoringsmodel)
 # --------------------------------------------------------------------------
 @dataclass
 class Advies:
-    stap: Optional[int]
+    stap: Optional[int]           # geadviseerde volgende stap (None = schema klaar)
     tekst: str
+    huidig: Optional[int] = None  # stap van je laatste opbouwtraining
 
 
 def advies(opbouw: list[dict]) -> Advies:
-    """opbouw: opbouwsessies met schema_stap, oud -> nieuw.
-    Elke dict heeft 'schema_stap', 'pijn_tijdens', 'pijn_ochtend'."""
+    """opbouw: opbouwsessies, oud -> nieuw.
+    Elke dict heeft 'schema_stap', 'pijn_tijdens', 'pijn_ochtend'.
+    Het advies gaat uit van wat je de laatste keer écht deed, dus als je
+    zelf een stap overslaat of terug gaat, rekent het advies daarmee verder."""
     met_stap = [r for r in opbouw if r.get("schema_stap")]
     if not met_stap:
-        return Advies(1, f"Begin met stap 1: {schema_tekst(1)}.")
+        return Advies(1, f"Begin met stap 1: {schema_tekst(1)}.", None)
 
     laatste = met_stap[-1]
     stap = laatste["schema_stap"]
     tijdens, ochtend = laatste.get("pijn_tijdens"), laatste.get("pijn_ochtend")
 
+    def A(nieuw, tekst):
+        return Advies(nieuw, tekst, stap)
+
     if ochtend is None:
-        return Advies(stap, f"De ochtendscore van je laatste training ontbreekt. "
-                            f"Vul die eerst in met /ochtend <0-10>. Tot die tijd: herhaal stap "
-                            f"{stap} ({schema_tekst(stap)}).")
+        return A(stap, f"De ochtendscore van je laatste training ontbreekt. Vul die eerst in "
+                       f"met /ochtend <0-10>. Tot die tijd: herhaal stap {stap} "
+                       f"({schema_tekst(stap)}).")
 
     slechtste = max(tijdens or 0, ochtend)
     if slechtste > PIJN_TERUG:
         nieuw = max(1, stap - 1)
-        return Advies(nieuw, f"Pijn {slechtste}/10 is te veel. Ga terug naar stap {nieuw}: "
-                             f"{schema_tekst(nieuw)}. Blijft het zo, overleg dan met je fysio.")
+        return A(nieuw, f"Pijn {slechtste}/10 is te veel. Advies: terug naar stap {nieuw} "
+                        f"({schema_tekst(nieuw)}). Blijft het zo, overleg dan met je fysio.")
     if slechtste > PIJN_OK:
-        return Advies(stap, f"Pijn {slechtste}/10: herhaal stap {stap} ({schema_tekst(stap)}) "
-                            f"tot het ≤{PIJN_OK} blijft.")
+        return A(stap, f"Pijn {slechtste}/10. Advies: herhaal stap {stap} "
+                       f"({schema_tekst(stap)}) tot het ≤{PIJN_OK} blijft.")
 
     # Tel goede trainingen op deze stap, van achteren naar voren
     goed = 0
@@ -300,13 +335,14 @@ def advies(opbouw: list[dict]) -> Advies:
 
     if goed < OK_SESSIES_NODIG:
         nog = OK_SESSIES_NODIG - goed
-        return Advies(stap, f"Goed gegaan. Doe stap {stap} ({schema_tekst(stap)}) "
-                            f"nog {nog}x voor je verder gaat.")
+        return A(stap, f"Goed gegaan. Advies: stap {stap} ({schema_tekst(stap)}) "
+                       f"nog {nog}x voor je verder gaat.")
     if stap >= len(SCHEMA):
-        return Advies(None, "Opbouwschema afgerond! Je kunt naar 2x per week: "
-                            "1 duurloop in je hartslagzone en 1 intervaltraining. "
-                            "Bouw de duurloop met max. ~10% per week op.")
-    return Advies(stap + 1, f"Klaar voor stap {stap + 1}: {schema_tekst(stap + 1)}.")
+        return A(None, "Opbouwschema afgerond! Je kunt naar 2x per week: 1 duurloop in je "
+                       "hartslagzone en 1 intervaltraining. Bouw de duurloop met max. "
+                       "~10% per week op.")
+    return A(stap + 1, f"Goed gegaan. Advies: door naar stap {stap + 1} "
+                       f"({schema_tekst(stap + 1)}).")
 
 
 # --------------------------------------------------------------------------
@@ -368,6 +404,42 @@ def snelheid_tekst(r: Optional[dict]) -> str:
         return (f" Vorige keer: wandelen {_fmt(float(r['wandel_kmh']))}, "
                 f"lopen {_fmt(float(r['snelheid_kmh']))} km/u.")
     return f" Vorige keer: lopen {_fmt(float(r['snelheid_kmh']))} km/u."
+
+
+def db_plan_zetten(stap: int, bron: str) -> None:
+    with _cursor() as cur:
+        cur.execute("INSERT INTO hardloop_plan (stap, bron) VALUES (%s, %s)", (stap, bron))
+
+
+def db_plan() -> Optional[dict]:
+    """Gekozen stap, alleen als die na je laatste opbouwtraining is gekozen."""
+    with _cursor() as cur:
+        cur.execute(
+            "SELECT * FROM hardloop_plan WHERE aangemaakt > COALESCE("
+            "  (SELECT max(aangemaakt) FROM hardloop_sessies WHERE soort = 'opbouw'),"
+            "  '-infinity') ORDER BY id DESC LIMIT 1")
+        return cur.fetchone()
+
+
+def db_migreer() -> None:
+    """Oude invoer bijwerken: ontbrekende schema-stappen invullen en
+    snelheden die als notitie ('6/9km') zijn opgeslagen omzetten."""
+    with _cursor() as cur:
+        cur.execute("SELECT id, herhalingen, wandel_sec, loop_sec FROM hardloop_sessies "
+                    "WHERE soort = 'opbouw' AND schema_stap IS NULL AND herhalingen IS NOT NULL")
+        for r in cur.fetchall():
+            stap, _ = benader_stap(r["herhalingen"], r["wandel_sec"] or 0, r["loop_sec"] or 0)
+            cur.execute("UPDATE hardloop_sessies SET schema_stap = %s WHERE id = %s",
+                        (stap, r["id"]))
+        cur.execute("SELECT * FROM hardloop_sessies WHERE snelheid_kmh IS NULL "
+                    "AND notitie ~* '^[0-9]+([.,][0-9]+)?/[0-9]+([.,][0-9]+)?km$'")
+        for r in cur.fetchall():
+            w, l = (_num(x) for x in r["notitie"][:-2].split("/"))
+            km = l * r["totaal_loop_sec"] / 3600
+            km += w * (r["totaal_sec"] - r["totaal_loop_sec"]) / 3600
+            cur.execute("UPDATE hardloop_sessies SET wandel_kmh = %s, snelheid_kmh = %s, "
+                        "afstand_km = COALESCE(afstand_km, %s), notitie = NULL WHERE id = %s",
+                        (w, l, round(km, 2), r["id"]))
 
 
 def db_ochtend_invullen(score: int) -> Optional[dict]:
@@ -443,13 +515,16 @@ HULP = (
     "`/loop interval 6x(3l+2w) hr=152/171 pijn=2`\n\n"
     "• soort: `band`/`opbouw`, `duur`, `interval`\n"
     "• `w` = wandelen/rust, `l` = lopen (minuten, 1.5 mag)\n"
-    "• `9kmh` = loopsnelheid, `6/9kmh` = wandelen/lopen\n"
+    "• `9kmh` = loopsnelheid, `6/9kmh` (of `6/9km`) = wandelen/lopen\n"
     "• `hr=gem/max`, `zone=2`, `pijn=0-10`\n"
     "• `gisteren` of `4-12` voor een andere datum\n"
     "• overige tekst wordt een notitie\n\n"
     "`/ochtend 1` pijn de ochtend erna\n"
     "`/vorige` laatste trainingen\n"
-    "`/volgende` advies opbouw"
+    "`/volgende` advies + kiezen (knoppen)\n"
+    "`/stap 3` zelf je volgende stap kiezen\n\n"
+    "Heb je een stap gekozen, dan mag je bij /loop het patroon weglaten:\n"
+    "`/loop band 6/9kmh hr=120 pijn=0`"
 )
 
 
@@ -466,20 +541,81 @@ async def cmd_loop(update, context):
     if not tekst:
         await update.message.reply_text(HULP, parse_mode="Markdown")
         return
+    plan = None
     try:
         s = parse_invoer(tekst, zones=_zones())
     except InvoerFout as e:
-        await update.message.reply_text(f"⚠️ {e}\nZie /loophulp")
-        return
+        # Geen patroon opgegeven? Dan de gekozen stap gebruiken.
+        plan = await asyncio.to_thread(db_plan) if "Geef een patroon" in str(e) else None
+        try:
+            s = parse_invoer(f"{tekst} {schema_patroon(plan['stap'])}", zones=_zones()) if plan else None
+        except InvoerFout:
+            s = None
+        if s is None or s.soort != "opbouw":
+            await update.message.reply_text(f"⚠️ {e}\nZie /loophulp")
+            return
     await asyncio.to_thread(db_opslaan, s)
     antwoord = "✅ Opgeslagen\n\n" + beschrijf(s)
     if s.soort == "opbouw":
-        if s.schema_stap is None:
-            antwoord += "\n\n(Patroon komt niet overeen met een stap uit het schema.)"
+        if plan:
+            antwoord += f"\n\n(Patroon van je gekozen stap {plan['stap']} gebruikt.)"
+        _, exact = benader_stap(s.herhalingen, s.wandel_sec, s.loop_sec)
+        if not exact:
+            antwoord += (f"\n\nStaat niet precies in het schema; telt als stap {s.schema_stap} "
+                         f"({_fmt(schema_loopmin(s.schema_stap))} min lopen, het dichtst bij je "
+                         f"{_fmt(s.totaal_loop_sec / 60)} min).")
         if s.pijn_tijdens is None:
             antwoord += "\n\nLet op: geen pijnscore opgegeven."
         antwoord += "\n\nStuur morgenochtend je pijnscore met /ochtend <0-10>."
     await update.message.reply_text(antwoord, parse_mode="Markdown")
+
+
+def knoppen(adv: Advies, lijst: bool = False):
+    """Keuzeknoppen rond je huidige stap; het advies krijgt een ✅."""
+    from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup
+    adv_nr = adv.stap or 0
+
+    def knop(nr: int, label: str):
+        merk = "✅ " if nr == adv_nr else ""
+        return B(f"{merk}{label}", callback_data=f"stap:{nr}:{'a' if nr == adv_nr else 'e'}")
+
+    if lijst:
+        nrs = list(range(1, len(SCHEMA) + 1))
+        rijen = [[knop(n, str(n)) for n in nrs[i:i + 4]] for i in range(0, len(nrs), 4)]
+        return InlineKeyboardMarkup(rijen)
+
+    h = adv.huidig
+    if h is None:
+        rij = [knop(1, "Stap 1")]
+    else:
+        rij = []
+        if h > 1:
+            rij.append(knop(h - 1, f"⬅️ Stap {h - 1}"))
+        rij.append(knop(h, f"🔁 Stap {h}"))
+        if h < len(SCHEMA):
+            rij.append(knop(h + 1, f"➡️ Stap {h + 1}"))
+    return InlineKeyboardMarkup([rij, [B("📋 Andere stap", callback_data=f"stap:lijst:{adv_nr}")]])
+
+
+def _keuze_tekst(stap: int, bron: str, adv: Optional[Advies] = None) -> str:
+    t = f"📌 Volgende training: stap {stap} ({bron}): {schema_tekst(stap)}."
+    if bron == "eigen keuze" and adv and adv.stap and stap > adv.stap:
+        t += (f"\nDat is sneller dan het advies (stap {adv.stap}). Prima, maar let goed op "
+              f"je pijn tijdens het lopen en je ochtendscore.")
+    t += "\nLoggen kan straks zonder patroon, bv. `/loop band 6/9kmh hr=120 pijn=0`."
+    return t
+
+
+async def _advies_met_knoppen(reply, kop: str = "", vorige: Optional[dict] = None):
+    adv = advies(await asyncio.to_thread(db_opbouw))
+    vorige = vorige or await asyncio.to_thread(db_laatste_opbouw)
+    plan = await asyncio.to_thread(db_plan)
+    tekst = kop
+    if plan:
+        tekst += _keuze_tekst(plan["stap"], plan["bron"]) + "\n\nAndere keuze maken?"
+    else:
+        tekst += f"➡️ {adv.tekst}{snelheid_tekst(vorige)}\n\nWat wil je doen?"
+    await reply(tekst, reply_markup=knoppen(adv), parse_mode="Markdown")
 
 
 async def cmd_ochtend(update, context):
@@ -493,11 +629,11 @@ async def cmd_ochtend(update, context):
     if not r:
         await update.message.reply_text("Geen recente training zonder ochtendscore gevonden.")
         return
-    antwoord = f"✅ Ochtendscore {score} opgeslagen bij {_dag(r['datum'])}."
+    kop = f"✅ Ochtendscore {score} opgeslagen bij {_dag(r['datum'])}."
     if r["soort"] == "opbouw":
-        a = advies(await asyncio.to_thread(db_opbouw))
-        antwoord += f"\n\n➡️ {a.tekst}{snelheid_tekst(r)}"
-    await update.message.reply_text(antwoord)
+        await _advies_met_knoppen(update.message.reply_text, kop + "\n\n", vorige=r)
+    else:
+        await update.message.reply_text(kop)
 
 
 async def cmd_vorige(update, context):
@@ -511,9 +647,44 @@ async def cmd_vorige(update, context):
 
 
 async def cmd_volgende(update, context):
-    a = advies(await asyncio.to_thread(db_opbouw))
-    vorige = await asyncio.to_thread(db_laatste_opbouw)
-    await update.message.reply_text(f"➡️ {a.tekst}{snelheid_tekst(vorige)}")
+    await _advies_met_knoppen(update.message.reply_text)
+
+
+async def cmd_stap(update, context):
+    try:
+        stap = int(context.args[0])
+        assert 1 <= stap <= len(SCHEMA)
+    except (IndexError, ValueError, AssertionError):
+        regels = "\n".join(f"{i}: {schema_tekst(i)}" for i in range(1, len(SCHEMA) + 1))
+        await update.message.reply_text(f"Gebruik: /stap <1-{len(SCHEMA)}>\n\n{regels}")
+        return
+    adv = advies(await asyncio.to_thread(db_opbouw))
+    bron = "advies" if stap == adv.stap else "eigen keuze"
+    await asyncio.to_thread(db_plan_zetten, stap, bron)
+    await update.message.reply_text(_keuze_tekst(stap, bron, adv), parse_mode="Markdown")
+
+
+async def knop_stap(update, context):
+    q = update.callback_query
+    toegestaan = os.environ.get("HARDLOPEN_CHAT_ID")
+    if toegestaan and str(q.message.chat.id) != toegestaan:
+        await q.answer()
+        return
+    _, keuze, extra = q.data.split(":")
+    adv = advies(await asyncio.to_thread(db_opbouw))
+    if keuze == "lijst":
+        await q.answer()
+        await q.edit_message_reply_markup(reply_markup=knoppen(adv, lijst=True))
+        return
+    stap = int(keuze)
+    bron = "advies" if extra == "a" else "eigen keuze"
+    await asyncio.to_thread(db_plan_zetten, stap, bron)
+    await q.answer(f"Stap {stap} gekozen")
+    basis = (q.message.text or "").rsplit("\n\n", 1)[0]   # vraag onderaan weghalen
+    basis = basis.split("📌")[0].rstrip()                    # eerdere keuze weghalen
+    keuze_tekst = _keuze_tekst(stap, bron, adv)
+    await q.edit_message_text(f"{basis}\n\n{keuze_tekst}" if basis else keuze_tekst,
+                              parse_mode="Markdown")
 
 
 async def cmd_loophulp(update, context):
@@ -537,13 +708,15 @@ def db_schema(pad: str) -> None:
 
 def registreer(application, ochtend_tijd: time = time(8, 30)) -> None:
     """Voegt de commando's toe. Met HARDLOPEN_CHAT_ID reageert de bot alleen op jou."""
-    from telegram.ext import CommandHandler, filters
+    from telegram.ext import CallbackQueryHandler, CommandHandler, filters
 
     chat_id = os.environ.get("HARDLOPEN_CHAT_ID")
     alleen_ik = filters.Chat(chat_id=int(chat_id)) if chat_id else filters.ALL
     for naam, functie in [("loop", cmd_loop), ("ochtend", cmd_ochtend), ("vorige", cmd_vorige),
-                          ("volgende", cmd_volgende), ("loophulp", cmd_loophulp)]:
+                          ("volgende", cmd_volgende), ("stap", cmd_stap),
+                          ("loophulp", cmd_loophulp)]:
         application.add_handler(CommandHandler(naam, functie, filters=alleen_ik))
+    application.add_handler(CallbackQueryHandler(knop_stap, pattern=r"^stap:"))
 
     if chat_id and application.job_queue:
         application.job_queue.run_daily(

@@ -94,3 +94,37 @@ def test_snelheden():
         parse_invoer("band 12min 6/9kmh", D)   # geen wandelstuk
     with pytest.raises(InvoerFout):
         parse_invoer("band 2x(2w+2l) 90kmh", D)
+
+
+def test_snelheid_als_km():
+    s = parse_invoer("band 4x(2w+2l) 6/9 km hr=103 pijn=0", D)
+    assert (s.wandel_kmh, s.snelheid_kmh, s.notitie) == (6, 9, None)
+    assert parse_invoer("duur 30min 5km", D).afstand_km == 5     # gewone afstand blijft
+
+
+def test_stap_benaderen():
+    from hardlopen import benader_stap
+    assert benader_stap(3, 120, 120) == (2, True)
+    assert benader_stap(4, 120, 120) == (3, False)    # 8 min lopen -> stap 3 (9 min)
+    assert benader_stap(1, 0, 660) == (5, False)      # 11 min: gelijk tussen 10 en 12 -> lager
+    assert parse_invoer("band 4x(2w+2l)", D).schema_stap == 3
+
+
+def test_advies_huidig_en_overslaan():
+    # stap 2 overgeslagen naar stap 3-niveau, goed gegaan -> verder rekenen vanaf 3
+    a = advies([r(1, 0, 1), r(2, 0, 0), r(3, 0, 0)])
+    assert (a.huidig, a.stap) == (3, 3) and "nog 1x" in a.tekst
+    a = advies([r(3, 0, 0), r(3, 0, 0)])
+    assert (a.huidig, a.stap) == (3, 4)
+    assert advies([]).huidig is None
+
+
+def test_knoppen():
+    from hardlopen import Advies, knoppen
+    kb = knoppen(Advies(4, "x", 3)).inline_keyboard
+    labels = [b.text for b in kb[0]]
+    assert labels == ["⬅️ Stap 2", "🔁 Stap 3", "✅ ➡️ Stap 4"]
+    assert kb[0][2].callback_data == "stap:4:a" and kb[0][0].callback_data == "stap:2:e"
+    assert [b.text for b in knoppen(Advies(1, "x", 1)).inline_keyboard[0]] == ["✅ 🔁 Stap 1", "➡️ Stap 2"]
+    lijst = knoppen(Advies(4, "x", 3), lijst=True).inline_keyboard
+    assert sum(len(rij) for rij in lijst) == 11

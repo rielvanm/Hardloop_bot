@@ -44,3 +44,11 @@ WHERE NOT EXISTS (SELECT 1 FROM hardloop_sessies WHERE datum = '2026-12-04');
 -- Bestond de training van 4-12 al zonder snelheden? Dan worden ze hier aangevuld.
 UPDATE hardloop_sessies SET snelheid_kmh = 9.0, wandel_kmh = 6.0, afstand_km = 1.00
 WHERE datum = '2026-12-04' AND soort = 'opbouw' AND snelheid_kmh IS NULL;
+
+-- Gekozen volgende stap (via de knoppen of /stap). Geldt tot je volgende opbouwtraining.
+CREATE TABLE IF NOT EXISTS hardloop_plan (
+    id          SERIAL PRIMARY KEY,
+    aangemaakt  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    stap        INTEGER     NOT NULL,
+    bron        TEXT        NOT NULL CHECK (bron IN ('advies', 'eigen keuze'))
+);
